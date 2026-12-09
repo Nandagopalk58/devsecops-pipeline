@@ -51,8 +51,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Build image
         run: docker build -t devsecops-flask:ci app
+
       - name: Trivy scan (fails on HIGH/CRITICAL)
         run: |
           docker run --rm \
@@ -62,3 +64,16 @@ jobs:
             --ignore-unfixed \
             --exit-code 1 \
             devsecops-flask:ci
+
+      - name: Log in to Docker Hub
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+
+      - name: Tag and push image (only after the scan passes)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          IMAGE=${{ secrets.DOCKERHUB_USERNAME }}/devsecops-flask
+          docker tag devsecops-flask:ci $IMAGE:${{ github.sha }}
+          docker tag devsecops-flask:ci $IMAGE:latest
+          docker push $IMAGE:${{ github.sha }}
+          docker push $IMAGE:latest
