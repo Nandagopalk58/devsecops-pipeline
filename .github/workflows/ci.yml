@@ -1,4 +1,4 @@
-name: DevSecOps CI
+name: DevSecOps CI/CD
 
 on:
   push:
@@ -77,3 +77,31 @@ jobs:
           docker tag devsecops-flask:ci $IMAGE:latest
           docker push $IMAGE:${{ github.sha }}
           docker push $IMAGE:latest
+
+  deploy:
+    name: Deploy to AWS EC2
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: docker-scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Deploy new image on the server
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} bash -s <<EOF
+          set -e
+          docker pull ${{ secrets.DOCKERHUB_USERNAME }}/devsecops-flask:${{ github.sha }}
+          docker rm -f flask-app || true
+          docker run -d --name flask-app --restart unless-stopped -p 80:5000 \
+            -e APP_VERSION=${{ github.sha }} \
+            ${{ secrets.DOCKERHUB_USERNAME }}/devsecops-flask:${{ github.sha }}
+          docker image prune -f
+          EOF
+
+      - name: Smoke test
+        run: curl --fail --retry 5 --retry-delay 5 http://${{ secrets.EC2_HOST }}/health
